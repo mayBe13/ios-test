@@ -83,6 +83,16 @@ jobs:
           test "$COMMIT" != "dev" || { echo "KSCommit 没被注入，仍是占位值"; exit 1; }
           test "$BUILD" != '$(CURRENT_PROJECT_VERSION)' || { echo "构建号没被替换"; exit 1; }
 
+      - name: 验架构（别出成模拟器包）
+        run: |
+          set -e
+          APP="out/Payload/IOSTest.app"
+          lipo -info "$APP/IOSTest"
+          lipo -info "$APP/IOSTest" | grep -q arm64 || { echo "产物不含 arm64，装不上真机"; exit 1; }
+          MIN=$(plutil -extract MinimumOSVersion raw "$APP/Info.plist")
+          echo "MinimumOSVersion = $MIN"
+          test "$MIN" = "16.0" || { echo "最低系统版本不对"; exit 1; }
+
       - name: 记录大小与哈希
         run: |
           set -e
