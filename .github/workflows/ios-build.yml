@@ -80,8 +80,11 @@ jobs:
           echo "build     = $BUILD"
 
           test "$ID" = "com.truhc.iostest" || { echo "bundle id 不符"; exit 1; }
-          test "$COMMIT" != "dev" || { echo "KSCommit 没被注入，仍是占位值"; exit 1; }
           test "$BUILD" != '$(CURRENT_PROJECT_VERSION)' || { echo "构建号没被替换"; exit 1; }
+          EXPECT="${GITHUB_SHA:0:7}"
+          echo "期望 commit = $EXPECT（本次提交）"
+          test "$COMMIT" = "$EXPECT" || { echo "KSCommit($COMMIT) 与本次提交($EXPECT)不一致，手机上会显示错版本"; exit 1; }
+          test "$BUILD" = "$GITHUB_RUN_NUMBER" || { echo "CFBundleVersion($BUILD) 与 run number($GITHUB_RUN_NUMBER) 不一致"; exit 1; }
 
       - name: 验架构（别出成模拟器包）
         run: |
@@ -99,6 +102,7 @@ jobs:
           IPA=IOSTest-unsigned.ipa
           SIZE=$(stat -f%z "$IPA")
           SHA=$(shasum -a 256 "$IPA" | cut -d' ' -f1)
+          echo "$SHA  $IPA" > "$IPA.sha256"
           {
             echo "### IOSTest 未签名 IPA"
             echo ""
@@ -106,13 +110,17 @@ jobs:
             echo "| --- | --- |"
             echo "| size | ${SIZE} B |"
             echo "| sha256 | ${SHA} |"
+            echo "| commit | ${GITHUB_SHA:0:7} |"
+            echo "| build | ${GITHUB_RUN_NUMBER} |"
           } >> "$GITHUB_STEP_SUMMARY"
           echo "${SIZE} B / ${SHA}"
 
       - uses: actions/upload-artifact@v4
         with:
           name: IOSTest-unsigned-ipa
-          path: IOSTest-unsigned.ipa
+          path: |
+            IOSTest-unsigned.ipa
+            IOSTest-unsigned.ipa.sha256
           retention-days: 30
 
       - name: 发布到 Release（免登录可下载）
@@ -121,13 +129,21 @@ jobs:
         run: |
           set -e
           TAG="build-${GITHUB_RUN_NUMBER}"
+          SHA=$(cut -d' ' -f1 IOSTest-unsigned.ipa.sha256)
+          SIZE=$(stat -f%z IOSTest-unsigned.ipa)
+          NOTES="commit ${GITHUB_SHA:0:7} · build ${GITHUB_RUN_NUMBER}
+
+         未签名 IPA（${SIZE} B），用 Sideloadly / SideStore 以免费 Apple ID 签名安装。
+          sha256: \`${SHA}\`
+          下载后用本仓库 `tools/verify_ipa.py` 可核对这个哈希与架构。"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "release $TAG 已存在，改为追加附件"
-            gh release upload "$TAG" IOSTest-unsigned.ipa --clobber
+            gh release upload "$TAG" IOSTest-unsigned.ipa IOSTest-unsigned.ipa.sha256 --clobber
           else
-            gh release create "$TAG" IOSTest-unsigned.ipa \
-              --title "IOSTest build ${GITHUB_RUN_NUMBER}" \
-              --notes "commit ${GITHUB_SHA:0:7} · 未签名 IPA，用 Sideloadly 以免费 Apple ID 签名安装。" \
+            gh release create "$TAG" \
+              IOSTest-unsigned.ipa IOSTest-unsigned.ipa.sha256 \
+              --title "IOSTest build ${GITHUB_RUN_NUMBER} · ${GITHUB_SHA:0:7}" \
+              --notes "$NOTES" \
               --latest
           fi
           echo "release 直链：https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/IOSTest-unsigned.ipa"
