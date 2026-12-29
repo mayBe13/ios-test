@@ -8,12 +8,12 @@
 
 ---
 
-## 当前状态（v0.9，2026-12-29）
+## 当前状态（v0.10，2026-12-29）
 
 | 环节 | 状态 |
 | --- | --- |
-| Swift 编译 | ✅ GitHub Actions 已多次全绿（`52454684799`、`52461654389`、`52473438471`） |
-| 未签名 IPA | ✅ 已产出、已本地逐项校验，匿名可下（GitHub Release 直链） |
+| Swift 编译 | ✅ GitHub Actions 已多次全绿（`52454684799`、`52461654389`、`52473438471`、`52479807004`=build 14 含签名节） |
+| 未签名 IPA | ✅ 已产出、已本地逐项校验（14/14），匿名可下（GitHub Release 直链） |
 | Windows 侧驱动 | ✅ Apple Devices `1.1795.14600.0`（微软商店，用户级） |
 | Windows 侧签名工具 | ✅ Sideloadly `%LOCALAPPDATA%\Sideloadly\sideloadly.exe`；iloader `%LOCALAPPDATA%\iloader\iloader.exe` |
 | 自动续签方案 | ✅ 定为 SideStore + LocalDevVPN + iloader，步骤见 `续签与自刷新方案.md` |
@@ -48,6 +48,10 @@
 
 第 3 条是真正要验证的东西：**重签到底是覆盖安装还是卸载重装。** 如果首次运行时间被重置，说明数据会丢，那后面无论放什么进沙盒都得改存储策略。这一条只有等时间过去才能测——所以先把前两条跑通，7 天后再看。
 
+App 界面上还有一节「签名」，直接读包里 `embedded.mobileprovision` 的 `ExpirationDate`，显示「描述文件到期 / 还剩 N 天 N 小时」，没签名时显示「未签名（无描述文件）」。这行让「7 天倒计时」从猜测变成可核对的字段：`copyAll()` 里也带「描述文件到期」「描述文件剩余」两行。
+
+所以第 3 条判「重签生效」有第三个证人：**到期时间应该往后跳**。相等（同一天内重签）算正常，倒退说明签成了更旧的描述文件，判 FAIL。
+
 ---
 
 ## 推之前先本地预检
@@ -69,7 +73,10 @@ python tools\verify_ipa.py IOSTest-unsigned.ipa --sha256 <64位哈希> --commit 
 ```powershell
 python tools\check_result.py first.txt                                        # 单份：装机对不对
 python tools\check_result.py --before before.txt --after after.txt             # 两份：数据丢没丢
+python tools\check_result.py --selftest                                       # 四条合成样本自测
 ```
+
+`check_result` 的对比模式查五件事：构建号变了、首次运行时间没变、IDFV 没变、启动次数累加、记录没变少；两份都带到期时间时再加一条「到期时间没倒退」。它自己的 `--selftest` 用合成样本证明这逻辑抓得住错：覆盖安装→PASS、卸载重装→FAIL、到期倒退→FAIL、同天重签相同→PASS（不误杀）。
 
 `preflight` 检查 29 项：文件齐全、YAML/plist 能否解析、`PRODUCT_NAME` 与 target 与 `.app` 路径三者一致、workflow 的 `-project`/`-target` 与 project.yml 一致、`.ipa` 名在打包/哈希/artifact 三处唯一、plist 走构建设置而不是写死、构建号取自 CI 的 run number 且工程里有数字默认值、`KSCommit` 键存在且 CI 会覆盖、版本号纯数字、最低系统版本与 `deploymentTarget` 相等、全工程恰好一个 `@main`、`.gitignore` 覆盖 `build/` 和 `*.ipa`。
 
@@ -97,9 +104,11 @@ iOS App 必须 macOS + Xcode。没 Mac 就走 GitHub Actions 的免费 macOS run
 4. 下载未签名 IPA，两条路：
    - **Release 直链（推荐，不用登录）**：run 成功后自动发布到 GitHub Release，形如
      `https://github.com/mayBe13/ios-test/releases/download/build-<N>/IOSTest-unsigned.ipa`
-   - 或者 run 页面底部 artifact `IOSTest-unsigned-ipa`（29 KB 的 zip，**需要登录**，匿名 API 拿 artifact 是 401）。
+   - **永久地址**（永远指向最新那个 build，写进二维码的就是这条）：
+     `https://github.com/mayBe13/ios-test/releases/latest/download/IOSTest-unsigned.ipa`
+   - 或者 run 页面底部 artifact `IOSTest-unsigned-ipa`（**需要登录**，匿名 API 拿 artifact 是 401）。
 
-改了代码再 push 会自动重出包；想手动重跑用 `workflow_dispatch`。
+改了代码再 push 会自动重出包；想手动重跑用 `workflow_dispatch`。只改文档的提交同样会重出一次包：代码没变、构建号加一，属于正常现象，字节数会跟着变。
 
 ## 怎么装机（免费 Apple ID，不花 $99）
 
