@@ -1,0 +1,103 @@
+name: ios-unsigned-build
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 工具链信息
+        run: |
+          sw_vers
+          xcodebuild -version
+
+      - name: 安装 xcodegen
+        run: brew install xcodegen
+
+      - name: 写入构建标识
+        run: |
+          set -e
+          SHORT="${GITHUB_SHA:0:7}"
+          plutil -replace KSCommit -string "$SHORT" Resources/Info.plist
+          plutil -p Resources/Info.plist | grep -E 'KSCommit|CFBundleVersion'
+
+      - name: 预检与生成工程
+        run: |
+          set -e
+          plutil -lint Resources/Info.plist
+          xcodegen generate --spec project.yml
+          xcodebuild -list -project IOSTest.xcodeproj
+
+      - name: 构建（不签名）
+        run: |
+          set -e
+          xcodebuild \
+            -project IOSTest.xcodeproj \
+            -target IOSTest \
+            -configuration Release \
+            -sdk iphoneos \
+            SYMROOT="$PWD/build" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            ONLY_ACTIVE_ARCH=NO \
+            MARKETING_VERSION="1.0" \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            build
+
+      - name: 打包未签名 IPA
+        run: |
+          set -e
+          APP="build/Release-iphoneos/IOSTest.app"
+          test -d "$APP"
+          rm -rf out
+          mkdir -p out/Payload
+          cp -R "$APP" out/Payload/
+          ( cd out && zip -qry ../IOSTest-unsigned.ipa Payload )
+
+      - name: 验包（确认注入真的进了 bundle）
+        run: |
+          set -e
+          APP="out/Payload/IOSTest.app"
+          test -d "$APP"
+          test -x "$APP/IOSTest"
+          test -f "$APP/Info.plist"
+
+          ID=$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")
+          COMMIT=$(plutil -extract KSCommit raw "$APP/Info.plist")
+          BUILD=$(plutil -extract CFBundleVersion raw "$APP/Info.plist")
+          echo "bundle id = $ID"
+          echo "commit    = $COMMIT"
+          echo "build     = $BUILD"
+
+          test "$ID" = "com.truhc.iostest" || { echo "bundle id 不符"; exit 1; }
+          test "$COMMIT" != "dev" || { echo "KSCommit 没被注入，仍是占位值"; exit 1; }
+          test "$BUILD" != '$(CURRENT_PROJECT_VERSION)' || { echo "构建号没被替换"; exit 1; }
+
+      - name: 记录大小与哈希
+        run: |
+          set -e
+          IPA=IOSTest-unsigned.ipa
+          SIZE=$(stat -f%z "$IPA")
+          SHA=$(shasum -a 256 "$IPA" | cut -d' ' -f1)
+          {
+            echo "### IOSTest 未签名 IPA"
+            echo ""
+            echo "| 项 | 值 |"
+            echo "| --- | --- |"
+            echo "| size | ${SIZE} B |"
+            echo "| sha256 | ${SHA} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "${SIZE} B / ${SHA}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IOSTest-unsigned-ipa
+          path: IOSTest-unsigned.ipa
+          retention-days: 30
