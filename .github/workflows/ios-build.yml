@@ -12,6 +12,19 @@ jobs:
   build:
     runs-on: macos-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      # 每个 app 一行；tools/preflight.py 会核对这里和 project.yml 是否一一对应。
+      # 新 app 用 python tools/new_app.py 生成时自动加行，别手抄。
+      matrix:
+        include:
+          - target: IOSTest
+            bundle_id: com.truhc.iostest
+    env:
+      TARGET: ${{ matrix.target }}
+      BUNDLE_ID: ${{ matrix.bundle_id }}
+      PROJ: IOSTest.xcodeproj
+      IPA: ${{ matrix.target }}-unsigned.ipa
     steps:
       - uses: actions/checkout@v4
 
@@ -19,30 +32,25 @@ jobs:
         run: |
           sw_vers
           xcodebuild -version
+          echo "target = $TARGET"
+          echo "bundle = $BUNDLE_ID"
 
       - name: 安装 xcodegen
         run: brew install xcodegen
 
-      - name: 写入构建标识
-        run: |
-          set -e
-          SHORT="${GITHUB_SHA:0:7}"
-          plutil -replace KSCommit -string "$SHORT" Resources/Info.plist
-          plutil -p Resources/Info.plist | grep -E 'KSCommit|CFBundleVersion'
-
       - name: 预检与生成工程
         run: |
           set -e
-          plutil -lint Resources/Info.plist
+          for p in $(find Resources -name Info.plist); do plutil -lint "$p"; done
           xcodegen generate --spec project.yml
-          xcodebuild -list -project IOSTest.xcodeproj
+          xcodebuild -list -project "$PROJ"
 
       - name: 构建（不签名）
         run: |
           set -e
           xcodebuild \
-            -project IOSTest.xcodeproj \
-            -target IOSTest \
+            -project "$PROJ" \
+            -target "$TARGET" \
             -configuration Release \
             -sdk iphoneos \
             SYMROOT="$PWD/build" \
@@ -50,6 +58,7 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             ONLY_ACTIVE_ARCH=NO \
+            KSCOMMIT="${GITHUB_SHA:0:7}" \
             MARKETING_VERSION="1.0" \
             CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
             build
@@ -57,19 +66,20 @@ jobs:
       - name: 打包未签名 IPA
         run: |
           set -e
-          APP="build/Release-iphoneos/IOSTest.app"
+          APP="build/Release-iphoneos/$TARGET.app"
           test -d "$APP"
           rm -rf out
           mkdir -p out/Payload
           cp -R "$APP" out/Payload/
-          ( cd out && zip -qry ../IOSTest-unsigned.ipa Payload )
+          ( cd out && zip -qry "../$IPA" Payload )
+          test -f "$IPA"
 
       - name: 验包（确认注入真的进了 bundle）
         run: |
           set -e
-          APP="out/Payload/IOSTest.app"
+          APP="out/Payload/$TARGET.app"
           test -d "$APP"
-          test -x "$APP/IOSTest"
+          test -x "$APP/$TARGET"
           test -f "$APP/Info.plist"
 
           ID=$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")
@@ -79,7 +89,7 @@ jobs:
           echo "commit    = $COMMIT"
           echo "build     = $BUILD"
 
-          test "$ID" = "com.truhc.iostest" || { echo "bundle id 不符"; exit 1; }
+          test "$ID" = "$BUNDLE_ID" || { echo "bundle id 不符（期望 $BUNDLE_ID）"; exit 1; }
           test "$BUILD" != '$(CURRENT_PROJECT_VERSION)' || { echo "构建号没被替换"; exit 1; }
           EXPECT="${GITHUB_SHA:0:7}"
           echo "期望 commit = $EXPECT（本次提交）"
@@ -89,9 +99,9 @@ jobs:
       - name: 验架构（别出成模拟器包）
         run: |
           set -e
-          APP="out/Payload/IOSTest.app"
-          lipo -info "$APP/IOSTest"
-          lipo -info "$APP/IOSTest" | grep -q arm64 || { echo "产物不含 arm64，装不上真机"; exit 1; }
+          APP="out/Payload/$TARGET.app"
+          lipo -info "$APP/$TARGET"
+          lipo -info "$APP/$TARGET" | grep -q arm64 || { echo "产物不含 arm64，装不上真机"; exit 1; }
           MIN=$(plutil -extract MinimumOSVersion raw "$APP/Info.plist")
           echo "MinimumOSVersion = $MIN"
           test "$MIN" = "16.0" || { echo "最低系统版本不对"; exit 1; }
@@ -99,12 +109,11 @@ jobs:
       - name: 记录大小与哈希
         run: |
           set -e
-          IPA=IOSTest-unsigned.ipa
           SIZE=$(stat -f%z "$IPA")
           SHA=$(shasum -a 256 "$IPA" | cut -d' ' -f1)
           echo "$SHA  $IPA" > "$IPA.sha256"
           {
-            echo "### IOSTest 未签名 IPA"
+            echo "### $TARGET 未签名 IPA"
             echo ""
             echo "| 项 | 值 |"
             echo "| --- | --- |"
@@ -117,10 +126,10 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: IOSTest-unsigned-ipa
+          name: ${{ matrix.target }}-unsigned-ipa
           path: |
-            IOSTest-unsigned.ipa
-            IOSTest-unsigned.ipa.sha256
+            ${{ matrix.target }}-unsigned.ipa
+            ${{ matrix.target }}-unsigned.ipa.sha256
           retention-days: 30
 
       - name: 发布到 Release（免登录可下载）
@@ -129,11 +138,11 @@ jobs:
         run: |
           set -e
           TAG="build-${GITHUB_RUN_NUMBER}"
-          SHA=$(cut -d' ' -f1 IOSTest-unsigned.ipa.sha256)
-          SIZE=$(stat -f%z IOSTest-unsigned.ipa)
-          NOTES_FILE=notes.md
+          SHA=$(cut -d' ' -f1 "$IPA.sha256")
+          SIZE=$(stat -f%z "$IPA")
+          NOTES_FILE="notes-${TARGET}.md"
           {
-            echo "commit ${GITHUB_SHA:0:7} · build ${GITHUB_RUN_NUMBER}"
+            echo "$TARGET · commit ${GITHUB_SHA:0:7} · build ${GITHUB_RUN_NUMBER}"
             echo
             echo "未签名 IPA（${SIZE} B），用 Sideloadly / SideStore 以免费 Apple ID 签名安装。"
             echo "sha256: ${SHA}"
@@ -141,12 +150,11 @@ jobs:
           } > "$NOTES_FILE"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "release $TAG 已存在，改为追加附件"
-            gh release upload "$TAG" IOSTest-unsigned.ipa IOSTest-unsigned.ipa.sha256 --clobber
+            gh release upload "$TAG" "$IPA" "$IPA.sha256" --clobber
           else
-            gh release create "$TAG" \
-              IOSTest-unsigned.ipa IOSTest-unsigned.ipa.sha256 \
-              --title "IOSTest build ${GITHUB_RUN_NUMBER} · ${GITHUB_SHA:0:7}" \
+            gh release create "$TAG" "$IPA" "$IPA.sha256" \
+              --title "build ${GITHUB_RUN_NUMBER} · ${GITHUB_SHA:0:7}" \
               --notes-file "$NOTES_FILE" \
               --latest
           fi
-          echo "release 直链：https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/IOSTest-unsigned.ipa"
+          echo "release 直链：https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${IPA}"
