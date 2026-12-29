@@ -4,15 +4,18 @@
 跑法：
     python tools/verify_ipa.py IOSTest-unsigned.ipa
     python tools/verify_ipa.py IOSTest-unsigned.ipa --commit a394baa
+    python tools/verify_ipa.py IOSTest-unsigned.ipa --sha256 <Release 附件里的那个值>
 
 检查项：
   1. 结构：Payload/IOSTest.app/{IOSTest, Info.plist} 都在
   2. Info.plist 关键字段：bundle id、KSCommit（不是 dev）、CFBundleVersion（纯数字）、MinimumOSVersion
   3. 可执行文件是真 Mach-O，且架构含 arm64（不是给模拟器的 x86_64）
   4. 可选：KSCommit 与期望的 commit 短哈希一致，防止拿错包
+  5. 可选：文件 sha256 与期望一致，防止下载被截断成半截包
 """
 
 import argparse
+import hashlib
 import plistlib
 import struct
 import sys
@@ -66,6 +69,7 @@ def main() -> int:
     ap.add_argument("ipa", nargs="?", default="IOSTest-unsigned.ipa")
     ap.add_argument("--commit", default=None, help="期望的 commit 短哈希")
     ap.add_argument("--build", default=None, help="期望的构建号")
+    ap.add_argument("--sha256", default=None, help="期望的 sha256（Release 附件 .sha256 里那个）")
     args = ap.parse_args()
 
     path = Path(args.ipa)
@@ -75,6 +79,15 @@ def main() -> int:
 
     size = path.stat().st_size
     print(f"文件: {path.name}  {size:,} 字节")
+
+    # 先比哈希：下载被截断/半截是最常见的事故，zip 检查反而可能碰巧能开
+    if args.sha256:
+        actual = hashlib.sha256(path.read_bytes()).hexdigest()
+        ok = actual.lower() == args.sha256.strip().lower()
+        check(ok, "sha256 与期望一致（下载完整）", f"{actual[:16]}… vs {args.sha256[:16]}…")
+        if not ok:
+            print(f"[FAIL] 哈希不符：实际 {actual}，期望 {args.sha256} —— 重新下载，不要用半截文件")
+            return 1
 
     try:
         zf = zipfile.ZipFile(path)
