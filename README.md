@@ -8,17 +8,18 @@
 
 ---
 
-## 当前状态（v0.7，2026-12-29）
+## 当前状态（v0.8，2026-12-29）
 
 | 环节 | 状态 |
 | --- | --- |
-| Swift 编译 | ✅ 已由真机外唯一的办法证明：GitHub Actions run `52454684799` 全绿 |
-| 未签名 IPA | ✅ 已产出并匿名可下（GitHub Release 直链，不需要登录） |
+| Swift 编译 | ✅ GitHub Actions 已多次全绿（`52454684799`、`52461654389`） |
+| 未签名 IPA | ✅ 已产出、已本地逐项校验，匿名可下（GitHub Release 直链） |
 | Windows 侧驱动 | ✅ Apple Devices `1.1795.14600.0`（微软商店，用户级） |
-| Windows 侧签名工具 | ✅ Sideloadly 装在 `%LOCALAPPDATA%\Sideloadly\sideloadly.exe` |
+| Windows 侧签名工具 | ✅ Sideloadly `%LOCALAPPDATA%\Sideloadly\sideloadly.exe`；iloader `%LOCALAPPDATA%\iloader\iloader.exe` |
+| 自动续签方案 | ✅ 定为 SideStore + LocalDevVPN + iloader，步骤见 `续签与自刷新方案.md` |
 | 装机 | ⏸ 卡在硬件：这台机器只有 USB-A 口，没有 USB-C，缺一根 A 转 C 线 |
 
-`KSCommit` / `CFBundleVersion` 的真实性由 CI 的「验包」步骤把守——源文件改对了但 bundle 里还是旧值，构建就直接失败。所以能下到的包里那三个值都是真的。
+`KSCommit` / `CFBundleVersion` 的真实性由 CI 的「验包」步骤把守——源文件改对了但 bundle 里还是旧值，构建就直接失败。CI 现在还额外断言产物含 arm64（否则是模拟器包，装不上机）。所以能下到的包里那三个值都是真的。
 
 ---
 
@@ -52,6 +53,9 @@
 ```powershell
 python tools\preflight.py      # 29 项配置一致性
 python tools\structcheck.py    # Swift 括号配平 / 三引号成对 / 有 import
+
+# 下到 IPA 之后反过来验它（不装到手机上也能确认是不是真包）
+python tools\verify_ipa.py IOSTest-unsigned.ipa --commit <短哈希> --build <N>
 ```
 
 `preflight` 检查 29 项：文件齐全、YAML/plist 能否解析、`PRODUCT_NAME` 与 target 与 `.app` 路径三者一致、workflow 的 `-project`/`-target` 与 project.yml 一致、`.ipa` 名在打包/哈希/artifact 三处唯一、plist 走构建设置而不是写死、构建号取自 CI 的 run number 且工程里有数字默认值、`KSCommit` 键存在且 CI 会覆盖、版本号纯数字、最低系统版本与 `deploymentTarget` 相等、全工程恰好一个 `@main`、`.gitignore` 覆盖 `build/` 和 `*.ipa`。
@@ -59,6 +63,8 @@ python tools\structcheck.py    # Swift 括号配平 / 三引号成对 / 有 impo
 `structcheck` 是补位：这台机器没有 Swift 工具链，它至少能抓住括号不配平、三引号不成对这类「一编译就报错、但肉眼很难看出来」的错。
 
 全 PASS 再 push，CI 那边就只剩真正的编译问题。
+
+`verify_ipa` 是另一端：CI 把包打出来、甚至你下下来之后，用它在 Windows 上直接验——结构、`Info.plist` 四个关键值、以及 Mach-O 里到底有没有 arm64（出成 x86_64 的话是模拟器包，装不上手机）。它不编译 Swift，只读 zip 里的东西，所以能在这台机器上跑。
 
 ## 怎么出包（这台 Windows 上编不了 iOS）
 
@@ -113,7 +119,7 @@ iOS App 必须 macOS + Xcode。没 Mac 就走 GitHub Actions 的免费 macOS run
 | 同时安装 App | **3 个**（SideStore 自己占 1 个） |
 | App ID 配额 | **10 个 / 滚动 7 天**，卸载不退名额 |
 
-7 天到期不用每次插电脑：装 **SideStore**（电脑只需一次，之后靠 LocalDevVPN 在手机上自行刷新），Windows 侧用 **IPAforge** 可以把它装进去。
+7 天到期不用每次插电脑：装 **SideStore**（fork 自 AltStore，在手机上自行刷新）。2026 年的标准做法是 Windows 侧用 **iloader** 完成首次安装并放配对文件（已装在 `%LOCALAPPDATA%\iloader\iloader.exe`），手机端配 **LocalDevVPN**（App Store 免费）在每次安装/刷新时保持连接。详细步骤见项目目录的 `续签与自刷新方案.md`。
 
 ---
 
