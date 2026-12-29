@@ -131,11 +131,14 @@ jobs:
           TAG="build-${GITHUB_RUN_NUMBER}"
           SHA=$(cut -d' ' -f1 IOSTest-unsigned.ipa.sha256)
           SIZE=$(stat -f%z IOSTest-unsigned.ipa)
-          NOTES="commit ${GITHUB_SHA:0:7} · build ${GITHUB_RUN_NUMBER}
-
-         未签名 IPA（${SIZE} B），用 Sideloadly / SideStore 以免费 Apple ID 签名安装。
-          sha256: \`${SHA}\`
-          下载后用本仓库 `tools/verify_ipa.py` 可核对这个哈希与架构。"
+          NOTES_FILE=notes.md
+          {
+            echo "commit ${GITHUB_SHA:0:7} · build ${GITHUB_RUN_NUMBER}"
+            echo
+            echo "未签名 IPA（${SIZE} B），用 Sideloadly / SideStore 以免费 Apple ID 签名安装。"
+            echo "sha256: ${SHA}"
+            echo "下载后用本仓库 tools/verify_ipa.py 可核对这个哈希与架构。"
+          } > "$NOTES_FILE"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "release $TAG 已存在，改为追加附件"
             gh release upload "$TAG" IOSTest-unsigned.ipa IOSTest-unsigned.ipa.sha256 --clobber
@@ -143,7 +146,7 @@ jobs:
             gh release create "$TAG" \
               IOSTest-unsigned.ipa IOSTest-unsigned.ipa.sha256 \
               --title "IOSTest build ${GITHUB_RUN_NUMBER} · ${GITHUB_SHA:0:7}" \
-              --notes "$NOTES" \
+              --notes-file "$NOTES_FILE" \
               --latest
           fi
           echo "release 直链：https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/IOSTest-unsigned.ipa"
