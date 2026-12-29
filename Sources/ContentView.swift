@@ -69,6 +69,14 @@ struct ContentView: View {
                         .textSelection(.enabled)
                 }
 
+                Section("签名") {
+                    row("描述文件到期", profileExpiry)
+                    row("还剩", profileRemaining)
+                    Text("免费账号 7 天到期，这一行比猜准；重签后到期时间应该往后跳，而「首次运行」不变。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+
                 Section("持久化") {
                     Button("写一条带时间戳的记录") { appendLog() }
                     if logLines.isEmpty {
@@ -97,6 +105,40 @@ struct ContentView: View {
 
     private var buildLabel: String {
         "\(info("KSCommit")) · build \(info("CFBundleVersion"))"
+    }
+
+    // 重签之后 bundle 里会有 embedded.mobileprovision（CMS 包着一段 plist）。
+    // 把 <?xml … </plist> 截出来解析，读 ExpirationDate：免费账号 7 天的倒计时就能直接看。
+    // 未签名的包没有这个文件，返回说明文字即可，不崩。
+    private var profilePlist: [String: Any]? {
+        guard let path = Bundle.main.path(forResource: "embedded", ofType: "mobileprovision"),
+              let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+              let start = data.range(of: Data("<?xml".utf8)),
+              let end = data.range(of: Data("</plist>".utf8)) else {
+            return nil
+        }
+        let slice = data.subdata(in: start.lowerBound..<end.upperBound)
+        return (try? PropertyListSerialization.propertyList(from: slice, options: [], format: nil)) as? [String: Any]
+    }
+
+    private var expiryDate: Date? {
+        profilePlist?["ExpirationDate"] as? Date
+    }
+
+    private var profileExpiry: String {
+        guard let date = expiryDate else { return "未签名（无描述文件）" }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return formatter.string(from: date)
+    }
+
+    private var profileRemaining: String {
+        guard let date = expiryDate else { return "-" }
+        let parts = Calendar.current.dateComponents([.day, .hour], from: Date(), to: date)
+        let days = parts.day ?? 0
+        let hours = parts.hour ?? 0
+        if days < 0 { return "已过期 \(-days) 天" }
+        return "\(days) 天 \(hours) 小时"
     }
 
     private var deviceLine: String {
@@ -141,6 +183,8 @@ struct ContentView: View {
         bundle: \(Bundle.main.bundleIdentifier ?? "-")
         build: \(buildLabel)
         版本: \(info("CFBundleShortVersionString")) (\(info("CFBundleVersion")))
+        描述文件到期: \(profileExpiry)
+        描述文件剩余: \(profileRemaining)
         启动次数: \(launchCount)
         首次运行: \(firstSeen)
         IDFV: \(String(currentIDFV.prefix(8))) (\(currentIDFV == storedIDFV ? "未变" : "已变"))
