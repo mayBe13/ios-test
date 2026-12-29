@@ -9,13 +9,17 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     ENABLE_USER_SCRIPT_SANDBOXING: NO
+    # 本地默认值；CI 构建时用 xcodebuild KSCOMMIT=<short sha> 覆盖，plist 里写 $(KSCOMMIT)
+    KSCOMMIT: dev
 
+# 每个 app 一个 target，源码放 Sources/<Target>/，plist 放 Resources/<Target>/Info.plist。
+# 新 app 用 `python tools/new_app.py <名字> <bundle id>` 生成，别手抄。
 targets:
   IOSTest:
     type: application
     platform: iOS
     sources:
-      - path: Sources
+      - path: Sources/IOSTest
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.truhc.iostest
@@ -30,3 +34,4 @@ targets:
         CODE_SIGN_IDENTITY: ""
         DEVELOPMENT_TEAM: ""
         ONLY_ACTIVE_ARCH: NO
+    # --- 新 target 加在这一行之前 ---
