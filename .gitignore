@@ -9,3 +9,7 @@ xcuserdata/
 # xcodegen 生成，不入库
 IOSTest.xcodeproj/
 IOSTest.xcworkspace/
+
+# Sideloadly / iloader 在本目录留下的运行时日志
+sideloadlydaemon.log
+*.log
