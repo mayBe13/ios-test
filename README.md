@@ -1,0 +1,126 @@
+# iOS Test
+
+一个故意做得很小的 App。它只回答一个问题：
+
+> **我写的 App，能不能装到自己的 iPhone 16 Pro 上，并且一直用下去（不花 $99）？**
+
+不涉及任何系统移植。就是一个能显示自己版本、能把数据存进沙盒、能被反复重签重装的壳。
+
+---
+
+## 当前状态（v0.7，2026-12-29）
+
+| 环节 | 状态 |
+| --- | --- |
+| Swift 编译 | ✅ 已由真机外唯一的办法证明：GitHub Actions run `52454684799` 全绿 |
+| 未签名 IPA | ✅ 已产出并匿名可下（GitHub Release 直链，不需要登录） |
+| Windows 侧驱动 | ✅ Apple Devices `1.1795.14600.0`（微软商店，用户级） |
+| Windows 侧签名工具 | ✅ Sideloadly 装在 `%LOCALAPPDATA%\Sideloadly\sideloadly.exe` |
+| 装机 | ⏸ 卡在硬件：这台机器只有 USB-A 口，没有 USB-C，缺一根 A 转 C 线 |
+
+`KSCommit` / `CFBundleVersion` 的真实性由 CI 的「验包」步骤把守——源文件改对了但 bundle 里还是旧值，构建就直接失败。所以能下到的包里那三个值都是真的。
+
+---
+
+## 三条判定标准
+
+装上去之后依次看三件事，全过就等于管道通了：
+
+| # | 动作 | 通过的样子 |
+| --- | --- | --- |
+| 1 | 首次安装 | 桌面上出现「iOS Test」，点开能看到 bundle id 和「构建标识」 |
+| 2 | 点「写一条带时间戳的记录」 | 列表里出现一行；杀掉 App 重开，那行还在 |
+| 3 | 7 天后重新签装一次 | 打开后**首次运行时间没变、记录还在、启动次数继续累加** |
+
+「构建标识」是 `commit 短哈希 · build N`，CI 每次推代码自动写入（`plutil -replace KSCommit`），构建号取 `github.run_number`。**手机上显示哪一行，就说明装的是哪一次 CI 的包**，不用再手改常量、也不会认错版本。
+
+第 3 条有**两个独立证人**，两个都不动才算真通过：
+
+- `first-run.txt` 里的首次运行时间（沙盒文件）
+- **IDFV**（`identifierForVendor`）：只在「本厂商所有 App 都被卸载干净」时才会变。覆盖安装不变，卸载重装必变。
+
+界面上的「IDFV 变化」一行直接给结论，和首次运行时间互相印证——单个证据有可能被解释成别的，两个一起对不上就基本能定性。
+
+第 3 条是真正要验证的东西：**重签到底是覆盖安装还是卸载重装。** 如果首次运行时间被重置，说明数据会丢，那后面无论放什么进沙盒都得改存储策略。这一条只有等时间过去才能测——所以先把前两条跑通，7 天后再看。
+
+---
+
+## 推之前先本地预检
+
+这台机器编不了 Swift，但有一半的 CI 失败原因跟 Swift 无关（名字对不上、plist 用了旧字段、产物路径写错）。这些能在这里查完：
+
+```powershell
+python tools\preflight.py      # 29 项配置一致性
+python tools\structcheck.py    # Swift 括号配平 / 三引号成对 / 有 import
+```
+
+`preflight` 检查 29 项：文件齐全、YAML/plist 能否解析、`PRODUCT_NAME` 与 target 与 `.app` 路径三者一致、workflow 的 `-project`/`-target` 与 project.yml 一致、`.ipa` 名在打包/哈希/artifact 三处唯一、plist 走构建设置而不是写死、构建号取自 CI 的 run number 且工程里有数字默认值、`KSCommit` 键存在且 CI 会覆盖、版本号纯数字、最低系统版本与 `deploymentTarget` 相等、全工程恰好一个 `@main`、`.gitignore` 覆盖 `build/` 和 `*.ipa`。
+
+`structcheck` 是补位：这台机器没有 Swift 工具链，它至少能抓住括号不配平、三引号不成对这类「一编译就报错、但肉眼很难看出来」的错。
+
+全 PASS 再 push，CI 那边就只剩真正的编译问题。
+
+## 怎么出包（这台 Windows 上编不了 iOS）
+
+iOS App 必须 macOS + Xcode。没 Mac 就走 GitHub Actions 的免费 macOS runner：
+
+1. GitHub 新建仓库，**建议 public**（私有仓库的 macOS runner 要消耗额度，公开仓库免费）。
+
+2. 把本目录推成仓库根目录：
+   ```powershell
+   cd C:\Users\truhc\Doubao\chats\2026-12-29\new-chat-2\ios-probe
+   git remote add origin https://github.com/<你的账号>/ios-test.git
+   git push -u origin main
+   ```
+
+3. 仓库 Actions → `ios-unsigned-build` → 等跑完（首次约 5–8 分钟）。
+
+4. 下载未签名 IPA，两条路：
+   - **Release 直链（推荐，不用登录）**：run 成功后自动发布到 GitHub Release，形如
+     `https://github.com/mayBe13/ios-test/releases/download/build-<N>/IOSTest-unsigned.ipa`
+   - 或者 run 页面底部 artifact `IOSTest-unsigned-ipa`（29 KB 的 zip，**需要登录**，匿名 API 拿 artifact 是 401）。
+
+改了代码再 push 会自动重出包；想手动重跑用 `workflow_dispatch`。
+
+## 怎么装机（免费 Apple ID，不花 $99）
+
+一次性准备（本机已完成）：
+
+- Microsoft Store 装 **Apple Devices**（或 iTunes），这是 Windows 跟 iPhone 说话的驱动。✅ 已装
+- 装签名工具：**Sideloadly**。✅ 已装在 `%LOCALAPPDATA%\Sideloadly\sideloadly.exe`（用户级，不需要管理员）
+
+> Sideloadly 官方下载的坑：`sideloadly.io/SideloadlySetup64.exe` 约 51,752,556 字节（51 MB）。直连国内网速可能只有 6 KB/s，`Invoke-WebRequest` 很容易只拉到 544 KB 就断，这类残缺包双击会报 `NSIS Error`、winget 也会报哈希不匹配。**先核对文件大小**，不够就是没下完；实在拉不动就换个网络环境下完再拷过来。
+
+步骤：
+
+1. USB 连 iPhone（本机只有 USB-A 口，需要一根 **A 转 C** 线），手机上点「信任」。
+2. 打开工具 → 登录 Apple ID（会往你其他设备发验证码）。
+3. 把 `IOSTest-unsigned.ipa` 拖进去 → 开始。
+4. 手机上：设置 → 通用 → VPN 与设备管理 → 信任开发者证书（**手机这时要联网**）。
+5. iOS 16+ 必须开开发者模式：设置 → 隐私与安全性 → 开发者模式 → 打开 → 重启 → 确认。
+
+跑起来之后点右上角「复制」，把那段文本贴回来。
+
+沙盒里的文件也能直接在「文件」App 里看到：`我的 iPhone / iOS Test /`。
+
+---
+
+## 免费账号的三条硬限制
+
+| 项 | 值 |
+| --- | --- |
+| 描述文件有效期 | **7 天**，到期点开就闪退 |
+| 同时安装 App | **3 个**（SideStore 自己占 1 个） |
+| App ID 配额 | **10 个 / 滚动 7 天**，卸载不退名额 |
+
+7 天到期不用每次插电脑：装 **SideStore**（电脑只需一次，之后靠 LocalDevVPN 在手机上自行刷新），Windows 侧用 **IPAforge** 可以把它装进去。
+
+---
+
+## 下一步（等管道通了再谈）
+
+1. 前两条过了 → 说明"自己写 App 装自己手机"这件事成立，可以开始往里塞真正的东西。
+2. 第 3 条过 7 天还没测 → 等时间，先别动存储设计。
+3. 管道稳定后再决定上层的执行层怎么做（解释器 / 原生移植 / 镜像），那是另一件事，不混在这一步。
+
+> 附：上一版那个 7 探针的版本还在 git 历史里（`git show 32c1da6`），里面的可执行映射和分发成本测量以后要重测可以直接取回来。

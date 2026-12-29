@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: macos-latest
@@ -101,3 +104,20 @@ jobs:
           name: IOSTest-unsigned-ipa
           path: IOSTest-unsigned.ipa
           retention-days: 30
+
+      - name: 发布到 Release（免登录可下载）
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          TAG="build-${GITHUB_RUN_NUMBER}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "release $TAG 已存在，改为追加附件"
+            gh release upload "$TAG" IOSTest-unsigned.ipa --clobber
+          else
+            gh release create "$TAG" IOSTest-unsigned.ipa \
+              --title "IOSTest build ${GITHUB_RUN_NUMBER}" \
+              --notes "commit ${GITHUB_SHA:0:7} · 未签名 IPA，用 Sideloadly 以免费 Apple ID 签名安装。" \
+              --latest
+          fi
+          echo "release 直链：https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/IOSTest-unsigned.ipa"
