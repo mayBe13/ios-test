@@ -6,6 +6,7 @@
   2. 三引号字符串 ``` 的个数是否为偶数
   3. 每个文件是否有 import
 
+递归扫 Sources/ 下所有 .swift（多 app 时每个 target 一个子目录）。
 跑法：python tools/structcheck.py
 """
 
@@ -24,7 +25,7 @@ def strip_comments(src: str) -> str:
 
 
 def main() -> int:
-    files = sorted(SOURCES.glob("*.swift"))
+    files = sorted(SOURCES.rglob("*.swift"))
     if not files:
         print("找不到 .swift")
         return 1
@@ -37,15 +38,16 @@ def main() -> int:
         braces = body.count("{") - body.count("}")
         parens = body.count("(") - body.count(")")
         brackets = body.count("[") - body.count("]")
-        triples = body.count('"""')
+        triples = body.count('\"\"\"')
         imports = len(re.findall(r"^\s*import\s+\w+", raw, re.MULTILINE))
 
         ok = braces == 0 and parens == 0 and brackets == 0 and triples % 2 == 0 and imports > 0
         if not ok:
             failed += 1
 
+        rel = path.relative_to(SOURCES).as_posix()
         print(
-            f"[{'PASS' if ok else 'FAIL'}] {path.name:<20} "
+            f"[{'PASS' if ok else 'FAIL'}] {rel:<34} "
             f"brace={braces:+d} paren={parens:+d} bracket={brackets:+d} "
             f"triple={triples} import={imports} lines={raw.count(chr(10)) + 1}"
         )
