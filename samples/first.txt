@@ -1,0 +1,11 @@
+﻿bundle: com.truhc.iostest
+build: 53698e4 · build 26
+版本: 1.0 (26)
+描述文件到期: 2027-01-06 21:30
+描述文件剩余: 7 天 2 小时
+启动次数: 1
+首次运行: 2026-12-30T13:31:02Z
+IDFV: A1B2C3D4 (未变)
+设备: iPhone · iOS 26.2
+沙盒: /var/mobile/Containers/Data/Application/ABC/Documents
+记录:

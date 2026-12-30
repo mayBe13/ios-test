@@ -51,6 +51,16 @@ jobs:
           xcodegen generate --spec project.yml
           xcodebuild -list -project "$PROJ"
 
+      - name: 源码结构自检（仓库自带的静态检查，不需要 Swift 工具链）
+        run: |
+          set -e
+          python3 tools/structcheck.py
+
+      - name: 判定逻辑自测（机端判读脚本，不需要手机）
+        run: |
+          set -e
+          python3 tools/check_result.py --selftest
+
       - name: 构建（不签名）
         run: |
           set -e
@@ -129,6 +139,12 @@ jobs:
             echo "| build | ${GITHUB_RUN_NUMBER} |"
           } >> "$GITHUB_STEP_SUMMARY"
           echo "${SIZE} B / ${SHA}"
+
+      - name: 用仓库自带 verify_ipa.py 独立复核（换一套解析器交叉验证）
+        run: |
+          set -e
+          SHA=$(cut -d' ' -f1 "$IPA.sha256")
+          python3 tools/verify_ipa.py "$IPA" --sha256 "$SHA" --commit "${GITHUB_SHA:0:7}" --build "$GITHUB_RUN_NUMBER"
 
       - uses: actions/upload-artifact@v4
         with:

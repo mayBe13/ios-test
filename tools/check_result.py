@@ -214,15 +214,15 @@ def main() -> int:
         return selftest()
 
     if args.before and args.after:
-        b = parse(Path(args.before).read_text(encoding="utf-8", errors="replace"))
-        a = parse(Path(args.after).read_text(encoding="utf-8", errors="replace"))
+        b = parse(Path(args.before).read_text(encoding="utf-8-sig", errors="replace"))
+        a = parse(Path(args.after).read_text(encoding="utf-8-sig", errors="replace"))
         single_ok = show("重签后这份本身", judge_single(a))
         resign_ok = show("重签前后对比", judge_resign(b, a))
         print("\n结论：" + ("数据没丢，重签是覆盖安装 ✅" if (single_ok and resign_ok) else "有问题，看上面 FAIL 行 ❌"))
         return 0 if (single_ok and resign_ok) else 1
 
     if args.file:
-        d = parse(Path(args.file).read_text(encoding="utf-8", errors="replace"))
+        d = parse(Path(args.file).read_text(encoding="utf-8-sig", errors="replace"))
         ok = show("装机单份快照", judge_single(d))
         print("\n结论：" + ("装对了，第一条判定标准过 ✅" if ok else "有字段不对，看上面 FAIL ❌"))
         return 0 if ok else 1
