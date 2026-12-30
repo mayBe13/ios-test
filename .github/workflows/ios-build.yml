@@ -12,6 +12,12 @@ jobs:
   build:
     runs-on: macos-latest
     timeout-minutes: 30
+    # 同一个 target 只保留最新一次：连推几个提交时，旧的排队任务直接被取消，
+    # 不然 macOS runner 会排成一长串（实测 4 个队列等十几分钟）。
+    # group 里必须带 matrix.target，否则多 target 之间会互相取消。
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-${{ matrix.target }}
+      cancel-in-progress: true
     strategy:
       fail-fast: false
       # 每个 app 一行；tools/preflight.py 会核对这里和 project.yml 是否一一对应。
