@@ -149,6 +149,14 @@ def main() -> int:
     check(raw_wf.count('"$IPA"') + raw_wf.count('"$IPA.sha256"') >= 3,
           "workflow 里打包/哈希/发布都用 $IPA", f"{raw_wf.count('$IPA')} 处引用")
 
+    # 连推多个提交时会排队等 macOS runner；concurrency 让同一个 target 只跑最新的。
+    # group 里不带 matrix.target 的话，多个 app 的 job 会互相取消（只剩一个出包）。
+    conc = (((workflow.get("jobs") or {}).get("build") or {}).get("concurrency") or {})
+    group = str(conc.get("group", ""))
+    check("matrix.target" in group,
+          "workflow concurrency 的 group 里带 matrix.target（否则多 app 互相取消）",
+          group or "(没配 concurrency)")
+
     # --- 5. 忽略规则 ---
     ignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
     for pattern in ["build/", "*.ipa"]:
